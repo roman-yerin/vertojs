@@ -1,6 +1,6 @@
 {
   "name": "vertojs",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Verto FreeSWITCH interface",
   "type": "module",
   "main": "dist/index.cjs",
