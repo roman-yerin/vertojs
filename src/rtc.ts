@@ -54,17 +54,18 @@ class VertoRtc extends VertoBase{
   private state     : CallState = CallState.None
   private presdp    : string
   private direction : CallDirection = CallDirection.Incoming
-  private ice_timer : ReturnType<typeof setTimeout>
+  private ice_timer : ReturnType<typeof setTimeout> = null
   private ice_timeout : number
 
   constructor(conf: RTCConfiguration, direction?: CallDirection, ice_timeout?: number, debug?: boolean) {
     super(debug)
     this.ice_timeout = (ice_timeout?ice_timeout:3000)
-    conf.iceCandidatePoolSize = ('iceCandidatePoolSize' in conf? conf.iceCandidatePoolSize: 1)
+    // Do not modify the configuration object we were given
+    conf = Object.assign({}, conf)
+    if(!('iceCandidatePoolSize' in conf)) conf.iceCandidatePoolSize = 1
     this.pc = new RTCPeerConnection(conf)
     this.pc.ontrack = this.onTrack.bind(this)
     this.pc.onnegotiationneeded = this.onNegotiation.bind(this)
-    this.pc.onicecandidate = this.onCandidate.bind(this)
     this.pc.onicegatheringstatechange = this.onIceGatheringStateChange.bind(this)
     if(typeof direction!== 'undefined') this.direction = direction
   }
@@ -73,55 +74,69 @@ class VertoRtc extends VertoBase{
     this.dispatchEvent('track',event.track)
   }
 
-  private onCandidate(event: RTCPeerConnectionIceEvent) {
-  }
-
   private onIceGatheringStateChange(event: Event){
-    if(this.pc.iceGatheringState == 'complete') {
-      if(this.ice_timer) clearTimeout(this.ice_timer)
-      if(this.state == CallState.MessageSent) return // Offer or answer is already sent
-      if(this.direction) 
-        this.dispatchEvent('send-offer',this.pc.localDescription)
-      else 
-        this.dispatchEvent('send-answer',this.pc.localDescription)
+    if(this.pc.iceGatheringState == 'complete' && this.state == CallState.Schedulled) {
+      this.sendDescription()
     }
   }
 
   private iceTimerTriggered() {
+    this.ice_timer = null
     if(this.debug) console.log(this.pc)
     if(this.state != CallState.Schedulled) return // The call is not in schedulled state, do nothing
+    this.sendDescription()
+  }
+
+  // Local description is set: send it as soon as ICE gathering completes or the timeout expires
+  private scheduleDescription() {
+    if(this.state != CallState.None) return
+    this.state = CallState.Schedulled
+    if(this.pc.iceGatheringState == 'complete') {
+      this.sendDescription()
+    } else {
+      this.ice_timer = setTimeout(this.iceTimerTriggered.bind(this), this.ice_timeout)
+    }
+  }
+
+  private sendDescription() {
+    if(this.state == CallState.MessageSent) return // Offer or answer is already sent
     this.state = CallState.MessageSent
-    if(this.direction) 
+    if(this.ice_timer) {
+      clearTimeout(this.ice_timer)
+      this.ice_timer = null
+    }
+    if(this.direction == CallDirection.Outgoing)
       this.dispatchEvent('send-offer',this.pc.localDescription)
-    else 
+    else
       this.dispatchEvent('send-answer',this.pc.localDescription)
   }
 
   private onNegotiation() {
+    // Only the calling side creates an offer, the called side answers the remote one
+    if(this.direction != CallDirection.Outgoing || this.state != CallState.None) return
     this.pc
     .createOffer()
-    .then(offer => {
-      this.ice_timer = setTimeout(this.iceTimerTriggered.bind(this), this.ice_timeout)
-      return this.pc.setLocalDescription(offer)
+    .then(offer => this.pc.setLocalDescription(offer))
+    .then(() => this.scheduleDescription())
+    .catch(error => {
+      if(this.debug) console.log('create offer error', error)
+      this.dispatchEvent('error', error)
     })
-    .then(() => {
-      // Schedulle offer to remote host
-      this.state = CallState.Schedulled
-    })
-    .catch(error => {})
   }
 
   getStats() {
-    return this.pc ? this.pc.getStats() : Promise.reject()
+    return this.pc ? this.pc.getStats() : Promise.reject(new Error('Peer connection is closed'))
   }
 
   onMedia(sdp: string) {
+    if(!this.pc || this.pc.signalingState != 'have-local-offer') return // Remote answer is already applied
     this.pc.setRemoteDescription(new RTCSessionDescription({type: 'answer', sdp}))
     .then(() => {
       if(this.debug) console.log('got remote media')
     })
     .catch(error => {
       if(this.debug) console.log('remote media error', error)
+      this.dispatchEvent('error', error)
     })
   }
 
@@ -135,15 +150,26 @@ class VertoRtc extends VertoBase{
 
   answer(tracks: Array<MediaStreamTrack>) {
     for(let t of tracks) this.pc.addTrack(t)
-    this.ice_timer = setTimeout(this.iceTimerTriggered.bind(this), this.ice_timeout)
     this.pc.setRemoteDescription(new RTCSessionDescription({type: 'offer', sdp: this.presdp}))
-    .then(() => {
-      this.pc.createAnswer()
-      .then(description => {
-        this.pc.setLocalDescription(description)
-        this.state = CallState.Schedulled
-      })
+    .then(() => this.pc.createAnswer())
+    .then(description => this.pc.setLocalDescription(description))
+    .then(() => this.scheduleDescription())
+    .catch(error => {
+      if(this.debug) console.log('answer error', error)
+      this.dispatchEvent('error', error)
     })
+  }
+
+  close() {
+    if(this.ice_timer) {
+      clearTimeout(this.ice_timer)
+      this.ice_timer = null
+    }
+    this.state = CallState.MessageSent
+    if(this.pc) {
+      this.pc.close()
+      this.pc = null
+    }
   }
 
 }

@@ -1,4 +1,4 @@
-import { Verto } from '.'
+import { Verto } from '../src/index'
 
 let verto = new Verto({transportConfig:{
 	login: '****',
