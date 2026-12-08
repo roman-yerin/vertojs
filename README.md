@@ -542,7 +542,7 @@ verto.unsubscribeEvent(name, handler_id)
 
 ## License
 
-Copyright (c) 2019–2022 Roman Yerin &lt;r.yerin@ion.team&gt;
+Copyright (c) 2019–2026 Roman Yerin &lt;r.yerin@ion.team&gt;
 
 Licensed under the 3-clause BSD license.
 
