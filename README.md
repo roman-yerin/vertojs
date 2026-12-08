@@ -44,11 +44,15 @@ To try it, build the package and serve the repository root over HTTPS with `demo
 
 ## Development
 
+Building and testing requires Node.js 22 or newer (the package itself has no runtime requirements).
+
 ```bash
 yarn install
-yarn build   # builds dist/
-yarn test    # builds and runs the tests
+yarn build   # builds dist/ with rollup
+yarn test    # builds and runs the tests with mocha
 ```
+
+`npm publish` builds the package before publishing; only `dist/` and `src/` are published.
 
 ## Create a client instance
 
