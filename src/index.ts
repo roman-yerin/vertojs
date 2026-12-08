@@ -70,7 +70,8 @@ class VertoCall extends VertoBase{
   public id: string
   public options: VertoCallOptions
   public direction: CallDirection
-  public holdStatus: boolean
+  public holdStatus: boolean = false
+  private cleared: boolean = false
 
   constructor(conf: RTCConfiguration, rpc: JsonRpcClient, dest?: string, id?:string, options?: VertoCallOptions, ice_timeout?: number, debug?: boolean){
     super(debug)
@@ -95,6 +96,10 @@ class VertoCall extends VertoBase{
       this.dispatchEvent('track', track)
     })
 
+    this.rtc.subscribeEvent('error', error => {
+      this.dispatchEvent('error', error)
+    })
+
   }
 
   getStats() {
@@ -103,9 +108,9 @@ class VertoCall extends VertoBase{
 
   onAnswer(sdp: string) {
     if (sdp) {
-            this.rtc.onMedia(sdp)
+      this.rtc.onMedia(sdp)
     }
-        if(this.debug) console.log('answer')
+    if(this.debug) console.log('answer')
     this.dispatchEvent('answer')
   }
 
@@ -127,52 +132,44 @@ class VertoCall extends VertoBase{
   }
 
   hangup(params = {}) {
+    if(this.cleared) return
     this.rpc.call(VertoMessage.Bye, { dialogParams: {callID: this.id}, ...params}, data => {}, data => {})
     this.clear()
   }
 
   clear() {
+    if(this.cleared) return
+    this.cleared = true
+    this.rtc.close()
     this.dispatchEvent('bye', this)
   }
 
   dtmf(input: string) {
-        this.rpc.call(VertoMessage.Info, { dtmf: input.toString(), dialogParams: {callID: this.id}}, data => {}, data => {})
+    this.rpc.call(VertoMessage.Info, { dtmf: input.toString(), dialogParams: {callID: this.id}}, data => {}, data => {})
   }
 
-    hold(params?: object) {
-    this.rpc.call(VertoMessage.Modify, {action: "hold", dialogParams: {callID: this.id, ...this.options, ...params}},(data: {holdState:string}) => {
+  private modifyHold(action: string, params?: object) {
+    this.rpc.call(VertoMessage.Modify, {action, dialogParams: {callID: this.id, ...this.options, ...params}}, (data: {holdState:string}) => {
       if (data.holdState === 'held') {
         this.holdStatus = true
-                this.dispatchEvent('hold', this)
+        this.dispatchEvent('hold', this)
       } else {
-                this.holdStatus = false
-                this.dispatchEvent('unhold', this)
+        this.holdStatus = false
+        this.dispatchEvent('unhold', this)
       }
     }, data => {})
   }
 
-    unhold(params?: object) {
-        this.rpc.call(VertoMessage.Modify, {action: "unhold", dialogParams: {callID: this.id, ...this.options, ...params}},(data: {holdState:string}) => {
-            if (data.holdState === 'held') {
-                this.holdStatus = true
-                this.dispatchEvent('hold', this)
-            } else {
-                this.holdStatus = false
-                this.dispatchEvent('unhold', this)
-            }
-        }, data => {})
+  hold(params?: object) {
+    this.modifyHold('hold', params)
   }
 
-    toggleHold(params?: object) {
-        this.rpc.call(VertoMessage.Modify, {action: "toggleHold", dialogParams: {callID: this.id, ...this.options, ...params}},(data: {holdState:string}) => {
-            if (data.holdState === 'held') {
-                this.holdStatus = true
-                this.dispatchEvent('hold', this)
-            } else {
-                this.holdStatus = false
-                this.dispatchEvent('unhold', this)
-            }
-        }, data => {})
+  unhold(params?: object) {
+    this.modifyHold('unhold', params)
+  }
+
+  toggleHold(params?: object) {
+    this.modifyHold('toggleHold', params)
   }
 
 }
@@ -188,31 +185,32 @@ class Verto extends VertoBase{
   constructor(options: VertoOptions) {
     // 
     super(options.debug)
-    this.options = options
+    this.options = Object.assign({}, options)
+    this.options.rtcConfig = Object.assign({}, this.options.rtcConfig)
     this.rpc = new JsonRpcClient(options.transportConfig, options.debug)
     this.rpc.setEventHandler((method, params) => {
       switch(method) {
         case VertoMessage.Answer: {
-          let callID: string = params.callID
-          this.calls[callID].onAnswer(params.sdp)
+          let call = params && this.calls[params.callID]
+          if(call) call.onAnswer(params.sdp)
           break
         }
         case VertoMessage.Media: {
-          let callID: string = params.callID
-          this.calls[callID].onMedia(params.sdp)
+          let call = params && this.calls[params.callID]
+          if(call) call.onMedia(params.sdp)
           break
         }
         case VertoMessage.Invite: {
+          if(!params || !params.callID || this.calls[params.callID]) break
           let call = new VertoCall(this.options.rtcConfig,this.rpc,'',params.callID, {caller_id_name: params.caller_id_name, caller_id_number: params.caller_id_number}, this.options.ice_timeout, this.options.debug)
           call.preSdp(params.sdp)
-          this.calls[params.callID] = call
+          this.addCall(call)
           this.dispatchEvent('invite',call)
           break
         }
         case VertoMessage.Bye: {
-          let call = this.calls[params.callID]
-          call.clear()
-          delete this.calls[params.callID]
+          let call = params && this.calls[params.callID]
+          if(call) call.clear()
           break
         }
       }
@@ -220,14 +218,24 @@ class Verto extends VertoBase{
     this.rpc.setReconnectHandler(() => {
       if(this.logged_in) this.login()
     })
-    this.options.rtcConfig = Object.assign(
-      {}, this.options.rtcConfig || {})
+  }
 
+  private addCall(call: VertoCall) {
+    this.calls[call.id] = call
+    call.subscribeEvent('bye', () => {
+      if(this.calls[call.id] === call) delete this.calls[call.id]
+    })
   }
 
   login(): Promise<any>{
     return new Promise((resolve, reject) => {
-      this.rpc.call('login', {login: this.options.transportConfig.login, passwd: this.options.transportConfig.passwd}, (data: {sessid:string}) => {
+      let transport = this.options.transportConfig
+      this.rpc.call('login', {
+        login: transport.login,
+        passwd: transport.passwd,
+        loginParams: transport.loginParams,
+        userVariables: transport.userVariables
+      }, (data: {sessid:string}) => {
         this.sessid = data.sessid
         this.logged_in = true
         resolve(data)
@@ -241,7 +249,7 @@ class Verto extends VertoBase{
     let call = new VertoCall(this.options.rtcConfig, this.rpc, destination, generateGUID(), options, this.options.ice_timeout, this.options.debug)
 
     for(let track of tracks) call.addTrack(track)
-    this.calls[call.id] = call
+    this.addCall(call)
     return call
   }
 
@@ -250,17 +258,13 @@ class Verto extends VertoBase{
   }
 
   logout(){
-      if (this.calls) {
-          Object.keys(this.calls).forEach(
-              key => {
-                  this.calls[key].hangup()
-              }
-          )
-      }
-      this.rpc.close()
-      this.rpc = null
-      this.sessid = null
-      this.logged_in = false
+    Object.keys(this.calls).forEach(key => {
+      this.calls[key].hangup()
+    })
+    this.calls = {}
+    this.rpc.close()
+    this.sessid = null
+    this.logged_in = false
   }
 
 }

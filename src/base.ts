@@ -30,28 +30,23 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 */
 
-const generateGUID = (typeof window !== 'undefined' && typeof(window.crypto) !== 'undefined' && typeof(window.crypto.getRandomValues) !== 'undefined') ?
-function(): string {
-  let buf = new Uint16Array(8)
-  window.crypto.getRandomValues(buf)
-    let S4 = function(num:number) {
-    let ret = num.toString(16)
-    while (ret.length < 4) {
-      ret = "0" + ret
-    }
-    return ret
+const cryptoApi: Crypto | undefined =
+  (typeof globalThis !== 'undefined' && (globalThis as any).crypto && typeof (globalThis as any).crypto.getRandomValues === 'function')
+    ? (globalThis as any).crypto
+    : undefined
+
+// RFC 4122 version 4 UUID
+function generateGUID(): string {
+  let bytes = new Uint8Array(16)
+  if (cryptoApi) {
+    cryptoApi.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.random() * 256 | 0
   }
-  return (S4(buf[0]) + S4(buf[1]) + "-" + S4(buf[2]) + "-" + S4(buf[3]) + "-" + S4(buf[4]) + "-" + S4(buf[5]) + S4(buf[6]) + S4(buf[7]))
-}
-
-:
-
-function(): string {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-    let r = Math.random() * 16 | 0,
-    v = c == 'x' ? r : (r & 0x3 | 0x8)
-    return v.toString(16)
-  })
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  let hex = Array.from(bytes, b => (b + 0x100).toString(16).slice(1)).join('')
+  return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20)
 }
 
 
@@ -78,7 +73,8 @@ class VertoBase {
 
   unsubscribeEvent(name: string, handlerID?: string){
     if(handlerID) {
-      this.event_handlers[name] = this.event_handlers[name].map((v, i, a) => { if(v.id == handlerID) return; else return v; })
+      if(this.event_handlers[name])
+        this.event_handlers[name] = this.event_handlers[name].filter(v => v.id != handlerID)
     } else {
       this.event_handlers[name] = []
     }
@@ -86,8 +82,9 @@ class VertoBase {
 
   dispatchEvent(name: string, data?: any){
     if(this.debug) console.log('Dispatch', name, data)
-    if(this.event_handlers[name])
-    for(let h of this.event_handlers[name]){
+    if(!this.event_handlers[name]) return
+    // Copy the list: a handler may unsubscribe itself while we iterate
+    for(let h of this.event_handlers[name].slice()){
       h.code(data)
     }
   }

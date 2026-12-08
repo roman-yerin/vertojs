@@ -17,17 +17,38 @@ Pull requests are welcomed.
 Package directory content
 
 
-**/dist** &mdash; contains a minified bundle exporting **Verto** symbol to a global namespace
+**/dist/verto.js** &mdash; a minified bundle exporting **Verto** symbol to a global namespace, for a html &lt;script&gt; tag
+
+**/dist/index.js** &mdash; an ES module, used by `import`
+
+**/dist/index.cjs** &mdash; a UMD/CommonJS bundle, used by `require`
+
+**/dist/\*.d.ts** &mdash; TypeScript type declarations
 
 **/src** &mdash; contains source Typescript files
 
-To use this package you can either include *dist/verto.js* as a html &lt;script&gt; tag or import it using webpack like that
+To use this package you can either include *dist/verto.js* as a html &lt;script&gt; tag or import it with a bundler or Node.js
 
 ```typescript
 import { Verto } from 'vertojs'
 ```
 
-Check index.html in the package directory to find out how to use this code with a html &lt;script&gt; tag
+or, in CommonJS code
+
+```javascript
+const { Verto } = require('vertojs')
+```
+
+Check [demo/index.html](demo/index.html) in the repository to find out how to use this code with a html &lt;script&gt; tag.
+To try it, build the package and serve the repository root over HTTPS with `demo/httpserver.cjs`.
+
+## Development
+
+```bash
+yarn install
+yarn build   # builds dist/
+yarn test    # builds and runs the tests
+```
 
 ## Create a client instance
 
@@ -59,6 +80,10 @@ interface JsonRpcClientParams {
 
   login           : string
   passwd          : string
+
+  loginParams?    : Object
+  userVariables?  : Object
+  // Optional, sent to the server along with login and passwd
 }
 ```
 
@@ -150,6 +175,10 @@ interface JsonRpcClientParams {
 
   login           : string
   passwd          : string
+
+  loginParams?    : Object
+  userVariables?  : Object
+  // Optional, sent to the server along with login and passwd
 }
 ```
 #### login
@@ -208,6 +237,8 @@ let isLogged = verto.isLogged()
 ***Returns***
 
 - Void
+
+Hangs up all active calls and closes the connection. You can call **login** again afterwards.
 
 ```typescript
 verto.logout()
@@ -385,11 +416,32 @@ verto.subscribeEvent('invite', call => {
 
 #### bye
 
-Fires when the call is ended.
+Fires once when the call is ended, either by **hangup** or by the remote side. The handler receives the call itself.
+The call is removed from the client and its RTCPeerConnection is closed.
 
 ```typescript
-call.subscribeEvent('bye', cause => {
+call.subscribeEvent('bye', call => {
 // Do something on call end
+})
+```
+
+#### hold, unhold
+
+Fire when the hold state changes after **hold**, **unhold** or **toggleHold**. The handler receives the call itself.
+
+```typescript
+call.subscribeEvent('hold', call => {
+// call.holdStatus is true
+})
+```
+
+#### error
+
+Fires when WebRTC negotiation fails (creating an offer or an answer, applying the remote description).
+
+```typescript
+call.subscribeEvent('error', error => {
+  console.error(error)
 })
 ```
 
@@ -434,6 +486,10 @@ interface JsonRpcClientParams {
 
   login           : string
   passwd          : string
+
+  loginParams?    : Object
+  userVariables?  : Object
+  // Optional, sent to the server along with login and passwd
 }
 ```
 
