@@ -1,5 +1,5 @@
 import assert from 'assert';
-import { Verto } from '..';
+import { Verto } from 'vertojs';
 
 describe('Distribution', function() {
     describe('import { Verto }', function() {

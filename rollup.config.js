@@ -21,13 +21,25 @@ export default [
 {
 	input: 'src/index.ts',
 	output: {
-		file: 'dist/index.js',
+		file: 'dist/index.cjs',
 		format: 'umd',
 		name: 'Verto',
 	},
 	plugins: [
         typeScript({tsconfig: "tsconfig.json"}),
         sizeSnapshot(),
+        terser(),
+        visualizer()
+	]
+},
+{
+	input: 'src/index.ts',
+	output: {
+		file: 'dist/index.js',
+		format: 'es',
+	},
+	plugins: [
+        typeScript({tsconfig: "tsconfig.json"}),
         terser(),
         visualizer()
 	]

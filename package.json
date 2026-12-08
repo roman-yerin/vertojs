@@ -3,7 +3,16 @@
   "version": "0.0.5",
   "description": "Verto FreeSWITCH interface",
   "type": "module",
-  "main": "src/index.ts",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
   "author": "Roman Yerin <r.yerin@ion.team>",
   "license": "BSD-3-Clause",
   "repository": {
@@ -12,7 +21,8 @@
   },
   "scripts": {
     "build": "npx rollup -c",
-    "test": "npx mocha --require @babel/register"
+    "pretest": "npm run build",
+    "test": "npx mocha"
   },
   "keywords": [
     "verto",
